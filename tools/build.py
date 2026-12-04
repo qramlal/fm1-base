@@ -795,12 +795,20 @@ def res_payload():
 def res_base():
     """app.h's APP_RES_BASE: where the update loader writes the region from the package (device/res.c checks that
     it is the address the app reads)"""
-    m = re.search(r"^\s*#\s*define\s+APP_RES_BASE\s+(0[xX][0-9A-Fa-f]+|\d+)[uU]?\b", (APP / "app.h").read_text(),
-                  re.M)
+    text = (APP / "app.h").read_text()      # (a board's own first: APP_RES_BASE_SMK37, which app.h makes APP_RES_BASE
+    m = BOARD != "fm1" and re.search(rf"^\s*#\s*define\s+APP_RES_BASE_{BOARD.upper()}\s+(0[xX][0-9A-Fa-f]+|\d+)[uU]?\b",
+                                     text, re.M)   # behind PLAT_SMK37; device/res.c checks the two agree)
+    m = m or re.search(r"^\s*#\s*define\s+APP_RES_BASE\s+(0[xX][0-9A-Fa-f]+|\d+)[uU]?\b", text, re.M)
     if not m:
         raise SystemExit("build: fm1.toml resources needs app.h's APP_RES_BASE as a number (#define APP_RES_BASE "
                          "0xAB000u)")
     base, end = int(m[1], 0), app_end() or APP_END
+    if BOARD != "fm1":                # the board's data area (plat.h PLAT_DATA_LO / HI: felucca-bsp FL_DATA_LO / HI); its
+        lo, hi = board_data_area()    # update loader has no resource region (res_in_package): the host writes it
+        if base < lo or base % 0x1000 or base + len(res_file(res_payload())) > hi:
+            raise SystemExit(f"build: app.h's APP_RES_BASE {base:#x}: the region keeps to whole sectors of the "
+                             f"{BOARD} data area [{lo:#x}, {hi:#x})")
+        return base
     lo = max(end, 0x97000)            # the data area's start (plat.h PLAT_DATA_LO, felucca-bsp's LDR_DATA_LO)
     if base < lo:     # (the update loader refuses it at run time: felucca-bsp ldr_res, base < LDR_DATA_LO; and so
                       # does fm1pkg_make.py ufw below 0x97000)
@@ -827,6 +835,23 @@ const uint32_t fm1b_probe_area[] = {PLAT_DATA_LO, PLAT_DATA_HI,
 """
 STORE_GLOB = (0xFC000, 0xFF000)     # felucca-bsp's FL_STORE_OK beside the data area: Felucca's globals, its AUTO pair
 STORE_AUTO = (0xE5000, 0xE7000)
+
+
+def board_data_area():
+    """a board's data area (felucca-bsp boards/<BOARD>/fm1_flash.h FL_DATA_LO, FL_DATA_HI: plat.h PLAT_DATA_LO / HI)"""
+    text = (BSP / "boards" / BOARD / "fm1_flash.h").read_text()
+    lo = re.search(r"^#define FL_DATA_LO\s+(0x[0-9A-Fa-f]+)u", text, re.M)
+    hi = re.search(r"^#define FL_DATA_HI\s+(0x[0-9A-Fa-f]+)u", text, re.M)
+    if not lo or not hi:
+        raise SystemExit(f"build: boards/{BOARD}/fm1_flash.h has no FL_DATA_LO / FL_DATA_HI")
+    return int(lo[1], 16), int(hi[1], 16)
+
+
+def res_in_package():
+    """whether the package carries the resource region (the update loader writes it after the app): the FM-1's
+    loader does; the SMK-37's has none (felucca-bsp loader/ldr_smk37.h LDR_NO_RES: its window ends below the store),
+    so there the installer writes NAME-res.bin itself after the update (fm1_install.py, fm1_resources.py)"""
+    return BOARD == "fm1"
 
 
 def store_pairs():
@@ -2557,10 +2582,9 @@ def main():
         MODEL = None
     if BOARD == "smk37" and "-DFM1B_HEADPHONES=1" in opt_flags():
         raise SystemExit("fm1.toml headphones = true: the FM-1's jack switch (PB5); the SMK-37 has none known")
-    if BOARD == "smk37" and (os.environ.get("FM1B_APP_END") or CONF.get("app_end") or CONF.get("resources") or
-                             CONF.get("extras")):
-        raise SystemExit("fm1.toml app_end / resources / extras: the FM-1's flash layout; the SMK-37's app area and data "
-                         "area are the board's (not there yet)")
+    if BOARD == "smk37" and (os.environ.get("FM1B_APP_END") or CONF.get("app_end") or CONF.get("extras")):
+        raise SystemExit("fm1.toml app_end / extras: the FM-1's flash layout; the SMK-37's app area and data area are "
+                         "the board's (not there yet)")
     APP_SLOT = fm1pkg_make.BOARDS[BOARD]["app_slot"]
     STEM = NAME + board_suffix() + ("-usb" if CONF.get("ble") and not BLE else "")
     OUT = APP / "build"
@@ -2645,14 +2669,16 @@ def main():
                              f"{app_end() or APP_END:#x})")
         if x.stat().st_size:                  # (an empty one: this build has none there)
             extras.append((x.read_bytes(), at))
-    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY, app_end() or APP_END, BOARD), ota, PRODUCT, region,
-                          res_base() if region else 0, extras)
+    packed = region if res_in_package() else None
+    pkg = fm1pkg_make.ufw(fm1pkg_make.flash_image(img, fm1pkg_make.KEY, app_end() or APP_END, BOARD), ota, PRODUCT, packed,
+                          res_base() if packed else 0, extras)
     (OUT / name).write_bytes(pkg)
     print(f"app      {OUT / (NAME + '.bin')}  {len(img)} B")
     if region:                                # in the package (the loader writes it after the app) and beside it, for
         res = OUT / (Path(name).stem + "-res.bin")   # the host's own write (fm1_resources.py, the installer page)
         res.write_bytes(region)
-        print(f"res      {res}  {len(region)} B at {res_base():#x} (in the package: the loader writes it after the app)")
+        print(f"res      {res}  {len(region)} B at {res_base():#x} " + ("(in the package: the loader writes it after the app)"
+              if packed else "(not in the package: the installer writes it after the update, fm1_resources.py)"))
     for d, at in extras:
         print(f"extra    {len(d)} B at {at:#x} (in the package: the loader writes it after the app)")
     print(f"loader   {LDR / 'ota.bin'}  {len(ota)} B")
