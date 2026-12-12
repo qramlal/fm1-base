@@ -2,8 +2,8 @@
  * Copyright (C) 2026 Kerem Kilic (Ellic Studio) */
 /* fm1-base on the SMK-37 (Pro / Elite / MKE-P37; PLAT_SMK37): what the board adds to plat.h over felucca-bsp's
  * boards/smk37/ layer, and the SMK's own versions of the FM-1's lights, MASTER and battery. Part of the unity build:
- * included by plat_fm1.c (after its common part), before main_fm1.c. Not yet confirmed on a unit (it follows Melodee's
- * own SMK-37 port, which runs on an Elite).
+ * included by plat_fm1.c (after its common part), before main_fm1.c. Runs on an SMK-37 Pro (2026-12-11; it follows
+ * Melodee's own SMK-37 port, which runs on an Elite).
  *
  * MASTER: normally K5 is a virtual master, 0..4096 in steps of SMK_MASTER_STEP a detent,
  * kept in the panel calibration object (OBJ_PANEL, saved SMK_MASTER_SAVE_MS after the last turn), so it survives

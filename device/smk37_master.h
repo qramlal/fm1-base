@@ -9,7 +9,7 @@
  * The save waits for a quiet moment: a store write holds the interrupts for a while (the key scan and the sound wait),
  * so it comes once, after the turning, never during it. */
 
-#define SMK_MASTER_STEP 96                         /* a detent of K5 */
+#define SMK_MASTER_STEP 128                        /* a detent of K5: 32 from silent to full (96 was too slow) */
 #define SMK_MASTER_SAVE_MS 2000u
 
 static int32_t smk_master = 2896;                  /* half gain, until the panel object or the app says */
